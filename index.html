@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Free Parametric Gridfinity Bin Generator (Instant STL Export)</title>
+  <meta name="description" content="Generate custom Gridfinity storage bins with dividers and download ready-to-slice STL files instantly in your browser. No login required." />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    header { padding: 1.5rem; border-bottom: 1px solid var(--border); text-align: center; }
+    header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+    header p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    main { max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; display: grid; grid-template-columns: 320px 1fr; gap: 1.5rem; }
+    @media (max-width: 768px) { main { grid-template-columns: 1fr; } }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; }
+    .control { margin-bottom: 1rem; }
+    .control label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 0.35rem; color: var(--text); }
+    .control span { color: var(--accent); font-weight: 600; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .stats { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; color: var(--muted); margin: 1rem 0; }
+    .stats strong { color: var(--text); }
+    button { width: 100%; padding: 0.85rem; border: none; border-radius: 8px; background: var(--accent); color: #0f172a; font-weight: 700; font-size: 1rem; cursor: pointer; transition: background 0.15s; }
+    button:hover { background: var(--accent-hover); color: #fff; }
+    .canvas-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 420px; position: relative; }
+    canvas { width: 100%; height: 420px; background: #0b1120; border-radius: 8px; border: 1px solid var(--border); cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    .hint { position: absolute; bottom: 1.75rem; font-size: 0.8rem; color: var(--muted); pointer-events: none; }
+    footer { max-width: 1000px; margin: 2rem auto; padding: 1rem; border-top: 1px solid var(--border); text-align: center; font-size: 0.85rem; color: var(--muted); }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Parametric Gridfinity Bin Generator</h1>
+    <p>Customize dimensions and dividers, then export a ready-to-slice 42mm Gridfinity .STL directly in your browser.</p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="control">
+        <label>Width (X Units) <span id="val-x">2</span></label>
+        <input type="range" id="unitsX" min="1" max="6" step="1" value="2" />
+      </div>
+      <div class="control">
+        <label>Depth (Y Units) <span id="val-y">1</span></label>
+        <input type="range" id="unitsY" min="1" max="6" step="1" value="1" />
+      </div>
+      <div class="control">
+        <label>Height (Z Units × 7mm) <span id="val-z">4</span></label>
+        <input type="range" id="unitsZ" min="2" max="10" step="1" value="4" />
+      </div>
+      <div class="control">
+        <label>Wall Thickness (mm) <span id="val-wall">1.6</span></label>
+        <input type="range" id="wall" min="1.2" max="3.2" step="0.4" value="1.6" />
+      </div>
+      <div class="control">
+        <label>X Dividers <span id="val-dx">1</span></label>
+        <input type="range" id="divX" min="0" max="5" step="1" value="1" />
+      </div>
+      <div class="control">
+        <label>Y Dividers <span id="val-dy">0</span></label>
+        <input type="range" id="divY" min="0" max="5" step="1" value="0" />
+      </div>
+
+      <div class="stats" id="stats"></div>
+      <button id="downloadBtn">Download .STL File</button>
+    </section>
+
+    <section class="panel canvas-wrap">
+      <canvas id="preview"></canvas>
+      <div class="hint">Drag to rotate preview</div>
+    </section>
+  </main>
+
+  <footer>
+    <p>100% client-side STL generation — no files are uploaded. Compatible with standard 42mm Gridfinity baseplates.</p>
+    <!-- Replace with your Gumroad / Ko-fi links once Group 2 accounts are live -->
+    <p>Need commercial-use organizer bundles? <a href="#">View Pro Maker Packs (Coming Soon)</a></p>
+  </footer>
+
+  <script>
+    const PITCH = 42.0;
+    const CLEARANCE = 0.5;
+    const FOOT_BOTTOM = 35.6;
+    const FOOT_HEIGHT = 4.75;
+    const FLOOR_THICK = 2.25;
+
+    const inputs = ["unitsX", "unitsY", "unitsZ", "wall", "divX", "divY"].reduce((acc, id) => {
+      acc[id] = document.getElementById(id);
+      return acc;
+    }, {});
+
+    let rotZ = -0.65, rotX = 0.85, isDragging = false, lastX = 0, lastY = 0;
+    const canvas = document.getElementById("preview");
+    const ctx = canvas.getContext("2d");
+
+    function getParams() {
+      return {
+        ux: parseInt(inputs.unitsX.value, 10),
+        uy: parseInt(inputs.unitsY.value, 10),
+        uz: parseInt(inputs.unitsZ.value, 10),
+        wall: parseFloat(inputs.wall.value),
+        dx: parseInt(inputs.divX.value, 10),
+        dy: parseInt(inputs.divY.value, 10),
+      };
+    }
+
+    // Watertight frustum/box builder with outward-facing normals
+    function addFrustum(tris, cx, cy, z0, z1, w0, d0, w1, d1) {
+      const hw0 = w0 / 2, hd0 = d0 / 2, hw1 = w1 / 2, hd1 = d1 / 2;
+      const p0 = [cx - hw0, cy - hd0, z0], p1 = [cx - hw0, cy + hd0, z0];
+      const p2 = [cx + hw0, cy + hd0, z0], p3 = [cx + hw0, cy - hd0, z0];
+      const q0 = [cx - hw1, cy - hd1, z1], q1 = [cx + hw1, cy - hd1, z1];
+      const q2 = [cx + hw1, cy + hd1, z1], q3 = [cx - hw1, cy + hd1, z1];
+
+      const addQuad = (a, b, c, d) => { tris.push([a, b, c], [a, c, d]); };
+      addQuad(p0, p1, p2, p3); // bottom
+      addQuad(q0, q1, q2, q3); // top
+      addQuad(p0, p3, q1, q0); // front (-y)
+      addQuad(p2, p1, q3, q2); // back (+y)
+      addQuad(p1, p0, q0, q3); // left (-x)
+      addQuad(p3, p2, q2, q1); // right (+x)
+    }
+
+    function addBox(tris, cx, cy, z0, z1, w, d) {
+      addFrustum(tris, cx, cy, z0, z1, w, d, w, d);
+    }
+
+    function buildMesh(p) {
+      const tris = [];
+      const totalW = p.ux * PITCH - CLEARANCE;
+      const totalD = p.uy * PITCH - CLEARANCE;
+      const totalH = p.uz * 7.0;
+      const floorTop = FOOT_HEIGHT + FLOOR_THICK;
+
+      // 1. Gridfinity base feet
+      for (let ix = 0; ix < p.ux; ix++) {
+        for (let iy = 0; iy < p.uy; iy++) {
+          const cx = (ix - (p.ux - 1) / 2) * PITCH;
+          const cy = (iy - (p.uy - 1) / 2) * PITCH;
+          addFrustum(tris, cx, cy, 0, FOOT_HEIGHT + 0.05, FOOT_BOTTOM, FOOT_BOTTOM, PITCH - CLEARANCE, PITCH - CLEARANCE);
+        }
+      }
+
+      // 2. Floor slab
+      addBox(tris, 0, 0, FOOT_HEIGHT, floorTop, totalW, totalD);
+
+      // 3. Outer walls
+      const wallZ0 = FOOT_HEIGHT;
+      addBox(tris, 0, -(totalD - p.wall) / 2, wallZ0, totalH, totalW, p.wall); // front
+      addBox(tris, 0, (totalD - p.wall) / 2, wallZ0, totalH, totalW, p.wall);  // back
+      addBox(tris, -(totalW - p.wall) / 2, 0, wallZ0, totalH, p.wall, totalD); // left
+      addBox(tris, (totalW - p.wall) / 2, 0, wallZ0, totalH, p.wall, totalD);  // right
+
+      // 4. Internal dividers
+      const innerW = totalW - 2 * p.wall;
+      const innerD = totalD - 2 * p.wall;
+      const divThick = 1.2;
+      const divTop = totalH - 0.8;
+
+      for (let i = 1; i <= p.dx; i++) {
+        const x = -innerW / 2 + (innerW * i) / (p.dx + 1);
+        addBox(tris, x, 0, floorTop - 0.1, divTop, divThick, innerD + 0.2);
+      }
+      for (let j = 1; j <= p.dy; j++) {
+        const y = -innerD / 2 + (innerD * j) / (p.dy + 1);
+        addBox(tris, 0, y, floorTop - 0.1, divTop, innerW + 0.2, divThick);
+      }
+
+      return { tris, totalW, totalD, totalH };
+    }
+
+    function exportBinarySTL(tris, filename) {
+      const buffer = new ArrayBuffer(84 + tris.length * 50);
+      const view = new DataView(buffer);
+      view.setUint32(80, tris.length, true);
+      let offset = 84;
+
+      for (const [a, b, c] of tris) {
+        const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+        const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len; ny /= len; nz /= len;
+
+        view.setFloat32(offset, nx, true); offset += 4;
+        view.setFloat32(offset, ny, true); offset += 4;
+        view.setFloat32(offset, nz, true); offset += 4;
+        for (const v of [a, b, c]) {
+          view.setFloat32(offset, v[0], true); offset += 4;
+          view.setFloat32(offset, v[1], true); offset += 4;
+          view.setFloat32(offset, v[2], true); offset += 4;
+        }
+        view.setUint16(offset, 0, true); offset += 2;
+      }
+
+      const blob = new Blob([buffer], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function render() {
+      const p = getParams();
+      document.getElementById("val-x").textContent = p.ux;
+      document.getElementById("val-y").textContent = p.uy;
+      document.getElementById("val-z").textContent = p.uz;
+      document.getElementById("val-wall").textContent = p.wall.toFixed(1);
+      document.getElementById("val-dx").textContent = p.dx;
+      document.getElementById("val-dy").textContent = p.dy;
+
+      const { tris, totalW, totalD, totalH } = buildMesh(p);
+      document.getElementById("stats").innerHTML =
+        `<strong>Outer Size:</strong> ${totalW.toFixed(1)} × ${totalD.toFixed(1)} × ${totalH.toFixed(1)} mm<br>` +
+        `<strong>Compartments:</strong> ${(p.dx + 1) * (p.dy + 1)} &nbsp;|&nbsp; <strong>Triangles:</strong> ${tris.length}`;
+
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      const maxDim = Math.max(totalW, totalD, totalH);
+      const scale = (Math.min(rect.width, rect.height) * 0.58) / maxDim;
+      const cz = totalH / 2;
+      const cosZ = Math.cos(rotZ), sinZ = Math.sin(rotZ);
+      const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+
+      const project = ([x, y, z]) => {
+        const zc = z - cz;
+        const x1 = x * cosZ - y * sinZ;
+        const y1 = x * sinZ + y * cosZ;
+        const y2 = y1 * cosX - zc * sinX;
+        const z2 = y1 * sinX + zc * cosX;
+        return [rect.width / 2 + x1 * scale, rect.height / 2 - z2 * scale, y2];
+      };
+
+      const projected = tris.map(([a, b, c]) => {
+        const pa = project(a), pb = project(b), pc = project(c);
+        return { pa, pb, pc, depth: (pa[2] + pb[2] + pc[2]) / 3 };
+      }).sort((m, n) => m.depth - n.depth);
+
+      ctx.lineWidth = 0.6;
+      for (const t of projected) {
+        const shade = Math.max(35, Math.min(220, Math.round(125 + t.depth * 0.5)));
+        ctx.fillStyle = `rgba(${Math.round(shade * 0.25)}, ${Math.round(shade * 0.72)}, ${shade}, 0.85)`;
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.45)";
+        ctx.beginPath();
+        ctx.moveTo(t.pa[0], t.pa[1]);
+        ctx.lineTo(t.pb[0], t.pb[1]);
+        ctx.lineTo(t.pc[0], t.pc[1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    Object.values(inputs).forEach(el => el.addEventListener("input", render));
+    window.addEventListener("resize", render);
+
+    canvas.addEventListener("pointerdown", e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener("pointerup", () => { isDragging = false; });
+    window.addEventListener("pointermove", e => {
+      if (!isDragging) return;
+      rotZ += (e.clientX - lastX) * 0.01;
+      rotX = Math.max(0.1, Math.min(1.5, rotX + (e.clientY - lastY) * 0.01));
+      lastX = e.clientX; lastY = e.clientY;
+      render();
+    });
+
+    document.getElementById("downloadBtn").addEventListener("click", () => {
+      const p = getParams();
+      const { tris } = buildMesh(p);
+      const name = `gridfinity_${p.ux}x${p.uy}x${p.uz}u_div${p.dx}x${p.dy}.stl`;
+      exportBinarySTL(tris, name);
+    });
+
+    render();
+  </script>
+</body>
+</html>
