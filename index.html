@@ -7,13 +7,8 @@
   <meta name="description" content="Generate custom Gridfinity storage bins with dividers and download ready-to-slice STL files instantly in your browser. No login required." />
   <style>
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-hover: #0284c7;
-      --border: #334155;
+      --bg: #0f172a; --card: #1e293b; --text: #f8fafc;
+      --muted: #94a3b8; --accent: #38bdf8; --accent-hover: #0284c7; --border: #334155;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
@@ -24,98 +19,22 @@
     @media (max-width: 768px) { main { grid-template-columns: 1fr; } }
     .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; }
     .control { margin-bottom: 1rem; }
-    .control label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 0.35rem; color: var(--text); }
+    .control label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 0.35rem; }
     .control span { color: var(--accent); font-weight: 600; }
     input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     .stats { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; color: var(--muted); margin: 1rem 0; }
     .stats strong { color: var(--text); }
-    button { width: 100%; padding: 0.85rem; border: none; border-radius: 8px; background: var(--accent); color: #0f172a; font-weight: 700; font-size: 1rem; cursor: pointer; transition: background 0.15s; }
+    button { width: 100%; padding: 0.85rem; border: none; border-radius: 8px; background: var(--accent); color: #0f172a; font-weight: 700; font-size: 1rem; cursor: pointer; }
     button:hover { background: var(--accent-hover); color: #fff; }
-    .viewer-wrap { position: relative; min-height: 440px; padding: 0; overflow: hidden; display: flex; }
+    .viewer-wrap { position: relative; min-height: 440px; padding: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #0b1120; }
     #viewer { width: 100%; height: 440px; cursor: grab; }
     #viewer:active { cursor: grabbing; }
-    .hint { position: absolute; bottom: 0.75rem; left: 50%; transform: translateX(-50%); font-size: 0.8rem; color: var(--muted); background: rgba(15, 23, 42, 0.75); padding: 0.25rem 0.65rem; border-radius: 999px; pointer-events: none; }
+    .hint { position: absolute; bottom: 0.75rem; left: 50%; transform: translateX(-50%); font-size: 0.8rem; color: var(--muted); background: rgba(15, 23, 42, 0.8); padding: 0.25rem 0.75rem; border-radius: 999px; pointer-events: none; }
     footer { max-width: 1000px; margin: 2rem auto; padding: 1rem; border-top: 1px solid var(--border); text-align: center; font-size: 0.85rem; color: var(--muted); }
     footer a { color: var(--accent); text-decoration: none; }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
   <header>
     <h1>Parametric Gridfinity Bin Generator</h1>
-    <p>Customize dimensions and dividers, then export a ready-to-slice 42mm Gridfinity .STL directly in your browser.</p>
-  </header>
-
-  <main>
-    <section class="panel">
-      <div class="control">
-        <label>Width (X Units) <span id="val-x">2</span></label>
-        <input type="range" id="unitsX" min="1" max="6" step="1" value="2" />
-      </div>
-      <div class="control">
-        <label>Depth (Y Units) <span id="val-y">1</span></label>
-        <input type="range" id="unitsY" min="1" max="6" step="1" value="1" />
-      </div>
-      <div class="control">
-        <label>Height (Z Units × 7mm) <span id="val-z">4</span></label>
-        <input type="range" id="unitsZ" min="2" max="10" step="1" value="4" />
-      </div>
-      <div class="control">
-        <label>Wall Thickness (mm) <span id="val-wall">1.6</span></label>
-        <input type="range" id="wall" min="1.2" max="3.2" step="0.4" value="1.6" />
-      </div>
-      <div class="control">
-        <label>X Dividers <span id="val-dx">1</span></label>
-        <input type="range" id="divX" min="0" max="5" step="1" value="1" />
-      </div>
-      <div class="control">
-        <label>Y Dividers <span id="val-dy">0</span></label>
-        <input type="range" id="divY" min="0" max="5" step="1" value="0" />
-      </div>
-
-      <div class="stats" id="stats"></div>
-      <button id="downloadBtn">Download .STL File</button>
-    </section>
-
-    <section class="panel viewer-wrap">
-      <div id="viewer"></div>
-      <div class="hint">Drag to rotate • Scroll to zoom • Right-drag to pan</div>
-    </section>
-  </main>
-
-  <footer>
-    <p>100% client-side STL generation — no files are uploaded. Compatible with standard 42mm Gridfinity baseplates.</p>
-    <p>Need commercial-use organizer bundles? <a href="#">View Pro Maker Packs (Coming Soon)</a></p>
-  </footer>
-
-  <script type="module">
-    import * as THREE from "three";
-    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-
-    const PITCH = 42.0, CLEARANCE = 0.5, FOOT_BOTTOM = 35.6, FOOT_HEIGHT = 4.75, FLOOR_THICK = 2.25;
-
-    const inputs = ["unitsX", "unitsY", "unitsZ", "wall", "divX", "divY"].reduce((acc, id) => {
-      acc[id] = document.getElementById(id);
-      return acc;
-    }, {});
-
-    function getParams() {
-      return {
-        ux: parseInt(inputs.unitsX.value, 10),
-        uy: parseInt(inputs.unitsY.value, 10),
-        uz: parseInt(inputs.unitsZ.value, 10),
-        wall: parseFloat(inputs.wall.value),
-        dx: parseInt(inputs.divX.value, 10),
-        dy: parseInt(inputs.divY.value, 10),
-      };
-    }
-
-    function addFrustum(tris, cx, cy, z0, z1, w0, d0, w1, d1) {
-      const hw0 = w0 / 2, hd0 = d0 /
+    <p>
