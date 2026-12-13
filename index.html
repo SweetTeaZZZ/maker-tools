@@ -37,4 +37,162 @@
 <body>
   <header>
     <h1>Parametric Gridfinity Bin Generator</h1>
-    <p>
+    <p>Customize dimensions and dividers, then export a ready-to-slice 42mm Gridfinity .STL directly in your browser.</p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="control"><label>Width (X Units) <span id="val-x">2</span></label><input type="range" id="unitsX" min="1" max="6" step="1" value="2" /></div>
+      <div class="control"><label>Depth (Y Units) <span id="val-y">1</span></label><input type="range" id="unitsY" min="1" max="6" step="1" value="1" /></div>
+      <div class="control"><label>Height (Z Units × 7mm) <span id="val-z">4</span></label><input type="range" id="unitsZ" min="2" max="10" step="1" value="4" /></div>
+      <div class="control"><label>Wall Thickness (mm) <span id="val-wall">1.6</span></label><input type="range" id="wall" min="1.2" max="3.2" step="0.4" value="1.6" /></div>
+      <div class="control"><label>X Dividers <span id="val-dx">1</span></label><input type="range" id="divX" min="0" max="5" step="1" value="1" /></div>
+      <div class="control"><label>Y Dividers <span id="val-dy">0</span></label><input type="range" id="divY" min="0" max="5" step="1" value="0" /></div>
+      <div class="stats" id="stats"></div>
+      <button id="downloadBtn">Download .STL File</button>
+    </section>
+
+    <section class="panel viewer-wrap">
+      <div id="viewer"></div>
+      <div class="hint" id="hint">Drag to rotate • Scroll to zoom • Right-drag to pan</div>
+    </section>
+  </main>
+
+  <footer>
+    <p>100% client-side STL generation — no files are uploaded. Compatible with standard 42mm Gridfinity baseplates.</p>
+    <p>Need commercial-use organizer bundles? <a href="#">View Pro Maker Packs (Coming Soon)</a></p>
+  </footer>
+
+  <script type="module">
+    const PITCH = 42.0, CLEARANCE = 0.5, FOOT_BOTTOM = 35.6, FOOT_HEIGHT = 4.75, FLOOR_THICK = 2.25;
+    const inputs = ["unitsX", "unitsY", "unitsZ", "wall", "divX", "divY"].reduce((a, id) => (a[id] = document.getElementById(id), a), {});
+
+    function getParams() {
+      return {
+        ux: +inputs.unitsX.value, uy: +inputs.unitsY.value, uz: +inputs.unitsZ.value,
+        wall: +inputs.wall.value, dx: +inputs.divX.value, dy: +inputs.divY.value
+      };
+    }
+
+    function addFrustum(tris, cx, cy, z0, z1, w0, d0, w1, d1) {
+      const hw0 = w0/2, hd0 = d0/2, hw1 = w1/2, hd1 = d1/2;
+      const p0=[cx-hw0,cy-hd0,z0], p1=[cx-hw0,cy+hd0,z0], p2=[cx+hw0,cy+hd0,z0], p3=[cx+hw0,cy-hd0,z0];
+      const q0=[cx-hw1,cy-hd1,z1], q1=[cx+hw1,cy-hd1,z1], q2=[cx+hw1,cy+hd1,z1], q3=[cx-hw1,cy+hd1,z1];
+      const q = (a,b,c,d) => tris.push([a,b,c],[a,c,d]);
+      q(p0,p1,p2,p3); q(q0,q1,q2,q3); q(p0,p3,q1,q0); q(p2,p1,q3,q2); q(p1,p0,q0,q3); q(p3,p2,q2,q1);
+    }
+    const addBox = (t,cx,cy,z0,z1,w,d) => addFrustum(t,cx,cy,z0,z1,w,d,w,d);
+
+    function buildMesh(p) {
+      const tris = [], totalW = p.ux*PITCH - CLEARANCE, totalD = p.uy*PITCH - CLEARANCE, totalH = p.uz*7.0;
+      const floorTop = FOOT_HEIGHT + FLOOR_THICK;
+      for (let ix=0; ix<p.ux; ix++) for (let iy=0; iy<p.uy; iy++) {
+        addFrustum(tris, (ix-(p.ux-1)/2)*PITCH, (iy-(p.uy-1)/2)*PITCH, 0, FOOT_HEIGHT+0.05, FOOT_BOTTOM, FOOT_BOTTOM, PITCH-CLEARANCE, PITCH-CLEARANCE);
+      }
+      addBox(tris, 0, 0, FOOT_HEIGHT, floorTop, totalW, totalD);
+      addBox(tris, 0, -(totalD-p.wall)/2, FOOT_HEIGHT, totalH, totalW, p.wall);
+      addBox(tris, 0,  (totalD-p.wall)/2, FOOT_HEIGHT, totalH, totalW, p.wall);
+      addBox(tris, -(totalW-p.wall)/2, 0, FOOT_HEIGHT, totalH, p.wall, totalD);
+      addBox(tris,  (totalW-p.wall)/2, 0, FOOT_HEIGHT, totalH, p.wall, totalD);
+      const innerW = totalW - 2*p.wall, innerD = totalD - 2*p.wall;
+      for (let i=1; i<=p.dx; i++) addBox(tris, -innerW/2 + innerW*i/(p.dx+1), 0, floorTop-0.1, totalH-0.8, 1.2, innerD+0.2);
+      for (let j=1; j<=p.dy; j++) addBox(tris, 0, -innerD/2 + innerD*j/(p.dy+1), floorTop-0.1, totalH-0.8, innerW+0.2, 1.2);
+      return { tris, totalW, totalD, totalH };
+    }
+
+    function exportBinarySTL(tris, filename) {
+      const buf = new ArrayBuffer(84 + tris.length*50), view = new DataView(buf);
+      view.setUint32(80, tris.length, true);
+      let o = 84;
+      for (const [a,b,c] of tris) {
+        const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2], vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+        let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+        const l = Math.hypot(nx,ny,nz)||1;
+        view.setFloat32(o,nx/l,true); o+=4; view.setFloat32(o,ny/l,true); o+=4; view.setFloat32(o,nz/l,true); o+=4;
+        for (const v of [a,b,c]) { view.setFloat32(o,v[0],true); o+=4; view.setFloat32(o,v[1],true); o+=4; view.setFloat32(o,v[2],true); o+=4; }
+        view.setUint16(o,0,true); o+=2;
+      }
+      const url = URL.createObjectURL(new Blob([buf], { type: "application/octet-stream" }));
+      const a = document.createElement("a"); a.href = url; a.download = filename; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    let update3D = () => {};
+    function updateAll() {
+      const p = getParams();
+      document.getElementById("val-x").textContent = p.ux;
+      document.getElementById("val-y").textContent = p.uy;
+      document.getElementById("val-z").textContent = p.uz;
+      document.getElementById("val-wall").textContent = p.wall.toFixed(1);
+      document.getElementById("val-dx").textContent = p.dx;
+      document.getElementById("val-dy").textContent = p.dy;
+      const mesh = buildMesh(p);
+      document.getElementById("stats").innerHTML =
+        `<strong>Outer Size:</strong> ${mesh.totalW.toFixed(1)} × ${mesh.totalD.toFixed(1)} × ${mesh.totalH.toFixed(1)} mm<br>` +
+        `<strong>Compartments:</strong> ${(p.dx+1)*(p.dy+1)} &nbsp;|&nbsp; <strong>Triangles:</strong> ${mesh.tris.length}`;
+      update3D(mesh);
+    }
+
+    Object.values(inputs).forEach(el => el.addEventListener("input", updateAll));
+    document.getElementById("downloadBtn").addEventListener("click", () => {
+      const p = getParams();
+      exportBinarySTL(buildMesh(p).tris, `gridfinity_${p.ux}x${p.uy}x${p.uz}u_div${p.dx}x${p.dy}.stl`);
+    });
+    updateAll();
+
+    // Load Three.js 3D Preview
+    try {
+      const THREE = await import("https://esm.sh/three@0.170.0");
+      const { OrbitControls } = await import("https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js");
+
+      const container = document.getElementById("viewer");
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b1120);
+      const camera = new THREE.PerspectiveCamera(40, container.clientWidth / container.clientHeight, 1, 2000);
+      camera.position.set(130, 110, 140);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setPixelRatio(window.devicePixelRatio);
+      container.appendChild(renderer.domElement);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+
+      scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+      const key = new THREE.DirectionalLight(0xffffff, 1.1); key.position.set(120, 180, 100); scene.add(key);
+      const fill = new THREE.DirectionalLight(0x38bdf8, 0.45); fill.position.set(-100, 60, -120); scene.add(fill);
+      scene.add(new THREE.GridHelper(300, 15, 0x334155, 0x1e293b));
+
+      const material = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, metalness: 0.1 });
+      let currentMesh = null;
+
+      update3D = ({ tris }) => {
+        if (currentMesh) { scene.remove(currentMesh); currentMesh.geometry.dispose(); }
+        const pos = new Float32Array(tris.length * 9);
+        let i = 0;
+        for (const [a,b,c] of tris) {
+          pos[i++]=a[0]; pos[i++]=a[2]; pos[i++]=-a[1];
+          pos[i++]=b[0]; pos[i++]=b[2]; pos[i++]=-b[1];
+          pos[i++]=c[0]; pos[i++]=c[2]; pos[i++]=-c[1];
+        }
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        geom.computeVertexNormals();
+        currentMesh = new THREE.Mesh(geom, material);
+        scene.add(currentMesh);
+      };
+
+      updateAll();
+      window.addEventListener("resize", () => {
+        camera.aspect = container.clientWidth / container.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(container.clientWidth, container.clientHeight);
+      });
+      (function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); })();
+    } catch (err) {
+      document.getElementById("hint").textContent = "3D preview blocked: " + err.message;
+    }
+  </script>
+</body>
+</html>
